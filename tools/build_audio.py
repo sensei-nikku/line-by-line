@@ -29,6 +29,16 @@ SR = 24000                                         # Kokoro's sample rate
 # Clips are trimmed to the speech itself, so these gaps are the only added pauses.
 GAP_PARA, GAP_PAUSE = 0.32, 0.60                   # seconds: between paragraphs, before a card
 GAP_VOICE = 0.15                                   # when the speaker changes (was 0.04; turns ran together)
+# Stories (tracks with @Name voices) get their own timing so dialogue doesn't run together.
+# A course can override any of these in cast.json under "_timing"; a character can set its
+# own speed with {"voice": "af_bella", "speed": 0.9}. Walkthroughs keep the values above.
+STORY_TIMING = {
+    "narration_speed": 1.0,   # the narrator, as before
+    "dialogue_speed": 0.92,   # characters a touch slower: Kokoro rushes short lines
+    "beat_gap": 0.30,         # narrator <-> character inside a paragraph ('Marisol shrugged. "It's cash..."')
+    "turn_gap": 0.50,         # between paragraphs when a character speaks on either side (turn-taking)
+    "para_gap": 0.70,         # between two narration paragraphs
+}
 TRIM_DB = -40                                      # anything quieter than this at the ends is cut
 KOKORO_VOICE, KOKORO_SPEED = "af_heart", 1.0       # calm American English voice, normal speed
 AUDIO_EXT, AUDIO_BITRATE = ".m4a", "40k"            # AAC: plays on every phone and browser
@@ -140,11 +150,11 @@ class Espeak:
     """Robotic test voice. Each Kokoro voice name gets its own pitch so you can
     hear who is talking."""
     name = "espeak"
-    def __call__(self, text, voice):
+    def __call__(self, text, voice, speed=1.0):
         pitch = str(20 + int(hashlib.md5(voice.encode()).hexdigest(), 16) % 60)
         variant = "en-us+f3" if voice.startswith(("af_", "bf_")) else "en-us"
         with tempfile.NamedTemporaryFile(suffix=".wav") as f:
-            subprocess.run(["espeak-ng", "-v", variant, "-p", pitch, "-s", "150", "-w", f.name, text], check=True)
+            subprocess.run(["espeak-ng", "-v", variant, "-p", pitch, "-s", str(int(150 * speed)), "-w", f.name, text], check=True)
             with wave.open(f.name) as w:
                 sr = w.getframerate()
                 a = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
@@ -156,10 +166,10 @@ class Kokoro:
     def __init__(self):
         from kokoro import KPipeline
         self.pipe = KPipeline(lang_code="a")
-    def __call__(self, text, voice):
+    def __call__(self, text, voice, speed=KOKORO_SPEED):
         """Return (audio, words): words are (text, start, end) in seconds."""
         parts, words, offset = [], [], 0.0
-        for r in self.pipe(text, voice=voice, speed=KOKORO_SPEED):
+        for r in self.pipe(text, voice=voice, speed=speed):
             a = r.audio
             if a is None:
                 continue
@@ -191,7 +201,17 @@ def trim(a, pad=0.02):
     end = min(len(a), (loud[-1] + 1) * frame + int(pad * SR))
     return a[start:end], start / SR
 
-def speak_paragraph(tts, lines, cast, narrator):
+def voice_of(spk, cast, narrator, timing):
+    """(voice, speed) for a speaker. A cast entry is a voice name, or {"voice", "speed"}."""
+    if spk is None:
+        return narrator, timing.get("narration_speed", KOKORO_SPEED) if timing else KOKORO_SPEED
+    entry = cast[spk]
+    default = timing.get("dialogue_speed", KOKORO_SPEED) if timing else KOKORO_SPEED
+    if isinstance(entry, dict):
+        return entry["voice"], entry.get("speed", default)
+    return entry, default
+
+def speak_paragraph(tts, lines, cast, narrator, timing=None):
     """Speak a paragraph in as few voice calls as possible: one per run of the
     same speaker. Returns (audio, [(start, end)] for each line, in seconds)."""
     runs = []                                       # [speaker, [(line index, text)]]
@@ -205,9 +225,10 @@ def speak_paragraph(tts, lines, cast, narrator):
                 runs.append([spk, [(li, text.strip())]])
     parts, t = [], 0.0
     span = [[None, None] for _ in lines]
+    gap = timing["beat_gap"] if timing else GAP_VOICE
     for spk, pieces in runs:
         if parts:
-            parts.append(silence(GAP_VOICE)); t += GAP_VOICE
+            parts.append(silence(gap)); t += gap
         spoken, spans = "", []
         for li, text in pieces:
             if spoken:
@@ -215,7 +236,8 @@ def speak_paragraph(tts, lines, cast, narrator):
             start = len(spoken)
             spoken += speakable(text)
             spans.append((li, start, len(spoken)))
-        audio, words = tts(spoken, cast[spk] if spk else narrator)
+        voice, speed = voice_of(spk, cast, narrator, timing)
+        audio, words = tts(spoken, voice, speed)
         audio, lead = trim(audio)
         dur = len(audio) / SR
         located, pos = [], 0                        # word timings matched to characters
@@ -239,7 +261,12 @@ def speak_paragraph(tts, lines, cast, narrator):
     times = [(a if a is not None else t, b if b is not None else t) for a, b in span]
     return (np.concatenate(parts) if parts else silence(0.2)), times
 
-def build_track(tts, track, out_file, cast, narrator):
+def _ends(lines):
+    """Speaker of the first and last spoken segment of a paragraph (None = narrator)."""
+    segs = [sp for ln in lines for sp, tx in ln["segs"] if re.search(r"\w", tx)]
+    return (segs[0], segs[-1]) if segs else (None, None)
+
+def build_track(tts, track, out_file, cast, narrator, timing=None):
     groups = []                                     # ("pause", item) or ("para", [line items])
     for it in track["items"]:
         if it["k"] == "pause":
@@ -248,16 +275,22 @@ def build_track(tts, track, out_file, cast, narrator):
             groups[-1][1].append(it)
         else:
             groups.append(("para", [it]))
-    chunks, t, items, prev = [], 0.0, [], None
+    chunks, t, items, prev, prev_last = [], 0.0, [], None, None
     for kind, g in groups:
         if kind == "pause":
             items.append({"k": "pause", "t": round(t + 0.15, 2), "label": g["label"]})
             chunks.append(silence(GAP_PAUSE)); t += GAP_PAUSE
             prev = "pause"
             continue
+        first, last = _ends(g)
         if prev == "para":
-            chunks.append(silence(GAP_PARA)); t += GAP_PARA
-        audio, times = speak_paragraph(tts, g, cast, narrator)
+            if timing:                              # a character on either side is a turn; else a narration break
+                gap = timing["para_gap"] if prev_last is None and first is None else timing["turn_gap"]
+            else:
+                gap = GAP_PARA
+            chunks.append(silence(gap)); t += gap
+        prev_last = last
+        audio, times = speak_paragraph(tts, g, cast, narrator, timing)
         for line, (a, b) in zip(g, times):
             items.append({"k": "line", "t": round(t + a, 2), "e": round(t + b, 2),
                           "text": line["text"], "p": line["p"]})
@@ -298,8 +331,12 @@ def main():
         meta = json.loads((cdir / "course.json").read_text()) if (cdir / "course.json").exists() else {}
         course = {"id": cdir.name, "title": meta.get("title", cdir.name.upper()), "days": []}
         cast_file = cdir / "cast.json"
-        cast = {k: v for k, v in json.loads(cast_file.read_text()).items() if not k.startswith("_")} if cast_file.exists() else {}
+        cast_raw = json.loads(cast_file.read_text()) if cast_file.exists() else {}
+        cast = {k: v for k, v in cast_raw.items() if not k.startswith("_")}
+        story_timing = {**STORY_TIMING, **{k: v for k, v in cast_raw.get("_timing", {}).items() if not k.startswith("_")}}
         narrator = cast.get("Narrator", KOKORO_VOICE)
+        if isinstance(narrator, dict):
+            narrator = narrator["voice"]
         for script in sorted(cdir.glob("*.md")):
             if not SLUG.match(script.stem):
                 sys.exit(f"Script '{script.name}' must be named like w05-d1.md.")
@@ -318,8 +355,12 @@ def main():
                 voices = {"Narrator": narrator, **{sp: cast[sp] for sp in sorted(speakers)}}
                 spoken = [[(sp, speakable(t)) for sp, t in i["segs"]] if i["k"] == "line" else "[P]" + i["label"]
                           for i in tr["items"]]
-                key = hashlib.sha256(json.dumps([engine_name, voices, AUDIO_EXT, AUDIO_BITRATE, "paragraph", GAP_PARA, GAP_PAUSE, GAP_VOICE, TRIM_DB, tr["title"], spoken,
-                                                 [i.get("text") for i in tr["items"]]]).encode()).hexdigest()[:16]
+                timing = story_timing if speakers else None     # stories only; walkthroughs keep their timing (and cache)
+                parts = [engine_name, voices, AUDIO_EXT, AUDIO_BITRATE, "paragraph", GAP_PARA, GAP_PAUSE, GAP_VOICE, TRIM_DB, tr["title"], spoken,
+                         [i.get("text") for i in tr["items"]]]
+                if timing:
+                    parts.append(timing)
+                key = hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
                 old = json.loads(js.read_text()) if js.exists() else {}
                 label = f"{cdir.name}/{script.stem} track {tr['n']}: {tr['title']}"
                 if not args.force and old.get("hash") == key and audio_file.exists():
@@ -329,9 +370,9 @@ def main():
                     if tts is None:
                         tts = Kokoro() if args.engine == "kokoro" else Espeak()
                     print(f"  build  {label}", flush=True)
-                    items, dur = build_track(tts, tr, audio_file, cast, narrator)
+                    items, dur = build_track(tts, tr, audio_file, cast, narrator, timing)
                     data = {"course": cdir.name, "day": script.stem, "dayTitle": title, "n": tr["n"],
-                            "title": tr["title"], "duration": dur, "hash": key, "engine": engine_name, "audio": audio_file.name, "voices": voices,
+                            "title": tr["title"], "duration": dur, "hash": key, "engine": engine_name, "audio": audio_file.name, "voices": voices, "timing": timing,
                             "items": items}
                     js.write_text(json.dumps(data, indent=1), encoding="utf-8")
                 day["tracks"].append({"n": tr["n"], "title": tr["title"], "duration": data["duration"]})

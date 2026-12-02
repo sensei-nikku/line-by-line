@@ -1,5 +1,13 @@
 {
   "_how": "Who speaks in this course's stories. Narrator reads everything that isn't a @Name\"quote\". Voices are Kokoro voice names; two names joined with a comma, like \"am_michael,am_fenrir\", blend into a new voice. Change a voice, push, and only tracks with that character rebuild.",
+  "_timing": {
+    "_how": "Story timing (tracks with @Name voices only; walkthroughs are unchanged). Speed 1.0 is Kokoro's normal pace and lower is slower. Gaps are seconds of silence: beat_gap is narrator <-> character inside a paragraph, turn_gap is between paragraphs when a character speaks on either side, para_gap is between two narration paragraphs. One character can get its own speed: \"Marisol\": {\"voice\": \"af_bella\", \"speed\": 0.9}.",
+    "narration_speed": 1.0,
+    "dialogue_speed": 0.92,
+    "beat_gap": 0.3,
+    "turn_gap": 0.5,
+    "para_gap": 0.7
+  },
   "Narrator": "af_heart",
   "Jordan": "am_puck",
   "Marisol": "af_bella",

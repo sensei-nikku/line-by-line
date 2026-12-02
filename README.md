@@ -68,6 +68,14 @@ The same script can also feed a printed handout. Text in `[[double brackets]]` i
 [[Ruth said, ]]@Ruth"Same money. Different day."
 ``` Each course lists its characters and their voices in `content/<course>/cast.json`. A name that isn't in the cast stops the build with a message saying who to add. Two Kokoro voices joined with a comma (`"am_michael,am_fenrir"`) blend into a new voice.
 
+#### Story timing
+Tracks with character voices use their own speeds and pauses, set in `cast.json` under `"_timing"`:
+`narration_speed` and `dialogue_speed` (1.0 is Kokoro's normal pace; lower is slower), `beat_gap` (narrator to
+character inside a paragraph), `turn_gap` (between paragraphs when a character speaks on either side) and
+`para_gap` (between two narration paragraphs), all in seconds. One character can get its own speed:
+`"Marisol": {"voice": "af_bella", "speed": 0.9}`. Walkthroughs without character voices keep the defaults in
+`tools/build_audio.py`, so changing story timing never rebuilds them.
+
 ## Local test (optional)
 ```
 pip install numpy num2words
