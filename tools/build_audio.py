@@ -35,10 +35,13 @@ GAP_VOICE = 0.15                                   # when the speaker changes (w
 STORY_TIMING = {
     "narration_speed": 1.0,   # the narrator, as before
     "dialogue_speed": 0.92,   # characters a touch slower: Kokoro rushes short lines
-    "beat_gap": 0.30,         # narrator <-> character inside a paragraph ('Marisol shrugged. "It's cash..."')
-    "turn_gap": 0.50,         # between paragraphs when a character speaks on either side (turn-taking)
-    "para_gap": 0.70,         # between two narration paragraphs
+    "comma_pause": 0.30,      # least silence at , ; : and dashes inside a line
+    "sentence_pause": 0.55,   # least silence at . ? ! inside a line (read-aloud periods average ~0.7 s)
+    "beat_gap": 0.55,         # narrator <-> character inside a paragraph ('Marisol shrugged. "It's cash..."')
+    "turn_gap": 0.60,         # between paragraphs when a character speaks on either side (turn-taking)
+    "para_gap": 0.80,         # between two narration paragraphs
 }
+STATS = {"pauses": 0, "added": 0.0}                # per-track report of stretched pauses
 TRIM_DB = -40                                      # anything quieter than this at the ends is cut
 KOKORO_VOICE, KOKORO_SPEED = "af_heart", 1.0       # calm American English voice, normal speed
 AUDIO_EXT, AUDIO_BITRATE = ".m4a", "40k"            # AAC: plays on every phone and browser
@@ -201,6 +204,52 @@ def trim(a, pad=0.02):
     end = min(len(a), (loud[-1] + 1) * frame + int(pad * SR))
     return a[start:end], start / SR
 
+PUNCT_SENT, PUNCT_COMMA = set(".?!"), set(",;:\u2014\u2013")
+
+def stretch_pauses(audio, located, spoken, timing):
+    """Kokoro's pauses at punctuation inside a line are short. Find each word
+    followed by punctuation, measure the silence the voice left after it, and
+    pad that silence up to the target. Intonation is untouched; only silence grows.
+    located: [(char index in spoken, start, end)] in seconds. Returns both, shifted."""
+    words = [(k, ws, we, spoken[k:]) for k, ws, we in located]
+    words = [(k, ws, we) for k, ws, we, rest in words if re.match(r"\w", rest)]
+    if len(words) < 2:
+        return audio, located
+    frame = int(SR * 0.01)
+    n = len(audio) // frame
+    rms = np.sqrt((audio[:n * frame].reshape(n, frame) ** 2).mean(1) + 1e-12) if n else np.zeros(0)
+    quiet = rms < (rms.max() if n else 1) * 10 ** (TRIM_DB / 20)
+    inserts = []                                    # (sample index, extra seconds)
+    for (k, ws, we), (k2, ws2, we2) in zip(words, words[1:]):
+        word = re.match(r"[\w'’-]+", spoken[k:]).group(0)
+        between = spoken[k + len(word):k2]
+        if any(c in PUNCT_SENT for c in between):
+            target = timing["sentence_pause"]
+        elif any(c in PUNCT_COMMA for c in between):
+            target = timing["comma_pause"]
+        else:
+            continue
+        a, b = int(max(0.0, we) / 0.01), int(max(we, ws2) / 0.01)
+        best, run, best_mid = 0, 0, a                # longest quiet stretch between the two words
+        for f in range(a, min(b + 1, n)):
+            run = run + 1 if quiet[f] else 0
+            if run > best:
+                best, best_mid = run, f - run // 2
+        extra = target - best * 0.01
+        if extra > 0.02:
+            inserts.append((best_mid * frame, extra))
+    if not inserts:
+        return audio, located
+    out, prev, shifted = [], 0, []
+    for at, extra in inserts:
+        out += [audio[prev:at], silence(extra)]
+        prev = at
+    out.append(audio[prev:])
+    def shift(t):
+        return t + sum(e for at, e in inserts if at <= t * SR)
+    STATS["pauses"] += len(inserts); STATS["added"] += sum(e for _, e in inserts)
+    return np.concatenate(out), [(k, shift(ws), shift(we)) for k, ws, we in located]
+
 def voice_of(spk, cast, narrator, timing):
     """(voice, speed) for a speaker. A cast entry is a voice name, or {"voice", "speed"}."""
     if spk is None:
@@ -239,7 +288,6 @@ def speak_paragraph(tts, lines, cast, narrator, timing=None):
         voice, speed = voice_of(spk, cast, narrator, timing)
         audio, words = tts(spoken, voice, speed)
         audio, lead = trim(audio)
-        dur = len(audio) / SR
         located, pos = [], 0                        # word timings matched to characters
         for w, ws, we in words:
             w = w.strip()
@@ -247,6 +295,9 @@ def speak_paragraph(tts, lines, cast, narrator, timing=None):
             if k >= 0:
                 located.append((k, ws - lead, we - lead))
                 pos = k + len(w)
+        if timing and located:
+            audio, located = stretch_pauses(audio, located, spoken, timing)
+        dur = len(audio) / SR
         for li, cs, ce in spans:
             inside = [(ws, we) for k, ws, we in located if cs <= k < ce]
             if inside:
@@ -370,7 +421,10 @@ def main():
                     if tts is None:
                         tts = Kokoro() if args.engine == "kokoro" else Espeak()
                     print(f"  build  {label}", flush=True)
+                    STATS.update(pauses=0, added=0.0)
                     items, dur = build_track(tts, tr, audio_file, cast, narrator, timing)
+                    if timing:
+                        print(f"         stretched {STATS['pauses']} pauses, +{STATS['added']:.1f} s; track {dur:.0f} s", flush=True)
                     data = {"course": cdir.name, "day": script.stem, "dayTitle": title, "n": tr["n"],
                             "title": tr["title"], "duration": dur, "hash": key, "engine": engine_name, "audio": audio_file.name, "voices": voices, "timing": timing,
                             "items": items}

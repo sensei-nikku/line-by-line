@@ -70,7 +70,9 @@ The same script can also feed a printed handout. Text in `[[double brackets]]` i
 
 #### Story timing
 Tracks with character voices use their own speeds and pauses, set in `cast.json` under `"_timing"`:
-`narration_speed` and `dialogue_speed` (1.0 is Kokoro's normal pace; lower is slower), `beat_gap` (narrator to
+`narration_speed` and `dialogue_speed` (1.0 is Kokoro's normal pace; lower is slower), `comma_pause` and
+`sentence_pause` (the least silence at `, ; :` and at `. ? !` inside a line; the build measures the voice's own
+pause and pads it up, so intonation is untouched), `beat_gap` (narrator to
 character inside a paragraph), `turn_gap` (between paragraphs when a character speaks on either side) and
 `para_gap` (between two narration paragraphs), all in seconds. One character can get its own speed:
 `"Marisol": {"voice": "af_bella", "speed": 0.9}`. Walkthroughs without character voices keep the defaults in
