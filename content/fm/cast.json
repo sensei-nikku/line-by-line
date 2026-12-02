@@ -1,11 +1,13 @@
 {
   "_how": "Who speaks in this course's stories. Narrator reads everything that isn't a @Name\"quote\". Voices are Kokoro voice names; two names joined with a comma, like \"am_michael,am_fenrir\", blend into a new voice. Change a voice, push, and only tracks with that character rebuild.",
   "_timing": {
-    "_how": "Story timing (tracks with @Name voices only; walkthroughs are unchanged). Speed 1.0 is Kokoro's normal pace and lower is slower. Pauses are the least silence, in seconds, at punctuation inside a line: comma_pause for , ; : and dashes, sentence_pause for . ? and !. Gaps are seconds of silence between pieces: beat_gap is narrator <-> character inside a paragraph, turn_gap is between paragraphs when a character speaks on either side, para_gap is between two narration paragraphs. One character can get its own speed: \"Marisol\": {\"voice\": \"af_bella\", \"speed\": 0.9}.",
+    "_how": "Story timing (tracks with @Name voices only; walkthroughs are unchanged). Speed 1.0 is Kokoro's normal pace and lower is slower. Pauses are the least silence, in seconds, at punctuation inside a line: comma_pause for , ; : and dashes, sentence_pause for . ? and ! (narrator); dialogue_comma_pause and dialogue_sentence_pause are the same for characters, shorter so one person's sentences flow as one turn. Gaps are seconds of silence between pieces: beat_gap is narrator <-> character inside a paragraph, turn_gap is between paragraphs when a character speaks on either side, para_gap is between two narration paragraphs. One character can get its own speed: \"Marisol\": {\"voice\": \"af_bella\", \"speed\": 0.9}.",
     "narration_speed": 1.0,
     "dialogue_speed": 0.92,
     "comma_pause": 0.3,
     "sentence_pause": 0.55,
+    "dialogue_comma_pause": 0.18,
+    "dialogue_sentence_pause": 0.3,
     "beat_gap": 0.55,
     "turn_gap": 0.6,
     "para_gap": 0.8

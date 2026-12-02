@@ -35,8 +35,10 @@ GAP_VOICE = 0.15                                   # when the speaker changes (w
 STORY_TIMING = {
     "narration_speed": 1.0,   # the narrator, as before
     "dialogue_speed": 0.92,   # characters a touch slower: Kokoro rushes short lines
-    "comma_pause": 0.30,      # least silence at , ; : and dashes inside a line
-    "sentence_pause": 0.55,   # least silence at . ? ! inside a line (read-aloud periods average ~0.7 s)
+    "comma_pause": 0.30,      # narrator: least silence at , ; : and dashes inside a line
+    "sentence_pause": 0.55,   # narrator: least silence at . ? ! inside a line (read-aloud periods average ~0.7 s)
+    "dialogue_comma_pause": 0.18,     # characters: shorter, so one person's sentences flow as one turn
+    "dialogue_sentence_pause": 0.30,
     "beat_gap": 0.55,         # narrator <-> character inside a paragraph ('Marisol shrugged. "It's cash..."')
     "turn_gap": 0.60,         # between paragraphs when a character speaks on either side (turn-taking)
     "para_gap": 0.80,         # between two narration paragraphs
@@ -206,7 +208,7 @@ def trim(a, pad=0.02):
 
 PUNCT_SENT, PUNCT_COMMA = set(".?!"), set(",;:\u2014\u2013")
 
-def stretch_pauses(audio, located, spoken, timing):
+def stretch_pauses(audio, located, spoken, timing, spk=None):
     """Kokoro's pauses at punctuation inside a line are short. Find each word
     followed by punctuation, measure the silence the voice left after it, and
     pad that silence up to the target. Intonation is untouched; only silence grows.
@@ -223,10 +225,11 @@ def stretch_pauses(audio, located, spoken, timing):
     for (k, ws, we), (k2, ws2, we2) in zip(words, words[1:]):
         word = re.match(r"[\w'’-]+", spoken[k:]).group(0)
         between = spoken[k + len(word):k2]
+        pre = "dialogue_" if spk else ""
         if any(c in PUNCT_SENT for c in between):
-            target = timing["sentence_pause"]
+            target = timing.get(pre + "sentence_pause", timing["sentence_pause"])
         elif any(c in PUNCT_COMMA for c in between):
-            target = timing["comma_pause"]
+            target = timing.get(pre + "comma_pause", timing["comma_pause"])
         else:
             continue
         a, b = int(max(0.0, we) / 0.01), int(max(we, ws2) / 0.01)
@@ -296,7 +299,7 @@ def speak_paragraph(tts, lines, cast, narrator, timing=None):
                 located.append((k, ws - lead, we - lead))
                 pos = k + len(w)
         if timing and located:
-            audio, located = stretch_pauses(audio, located, spoken, timing)
+            audio, located = stretch_pauses(audio, located, spoken, timing, spk)
         dur = len(audio) / SR
         for li, cs, ce in spans:
             inside = [(ws, we) for k, ws, we in located if cs <= k < ce]
